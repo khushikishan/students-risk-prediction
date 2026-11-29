@@ -177,12 +177,16 @@ def fit_and_score_fold(
     )
 
   clf.fit(X_tr_fit, y_tr_fit)
-  y_pred = clf.predict(X_va_imp)
-  y_prob = (
-      clf.decision_function(X_va_imp)
-      if svm_uncalibrated
-      else clf.predict_proba(X_va_imp)
-  )
+  if model_name.lower() == "rf":
+    y_prob = clf.predict_proba(X_va_imp)
+    y_pred = clf.classes_[np.argmax(y_prob, axis=1)]
+  else:
+    y_pred = clf.predict(X_va_imp)
+    y_prob = (
+        clf.decision_function(X_va_imp)
+        if svm_uncalibrated
+        else clf.predict_proba(X_va_imp)
+    )
   metrics = evaluate_fold_metrics(
       y_true=y_va,
       y_pred=y_pred,
@@ -192,10 +196,11 @@ def fit_and_score_fold(
       scores_are_margins=svm_uncalibrated,
   )
   importances = None
-  if hasattr(clf, "feature_importances_"):
+  feature_importances = getattr(clf, "feature_importances_", None)
+  if feature_importances is not None:
     importances = {
         feat: float(imp)
-        for feat, imp in zip(feature_names, clf.feature_importances_)
+        for feat, imp in zip(feature_names, feature_importances)
     }
   return metrics, importances
 

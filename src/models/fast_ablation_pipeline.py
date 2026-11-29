@@ -12,7 +12,8 @@ import json
 import os
 import time
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
@@ -585,12 +586,22 @@ def run_ablation_with_resume(
   print_lock = Lock()
   batch_workers = {"n": workers}
 
+  @lru_cache(maxsize=8)
+  def cached_splits(cutoff, group_name, trial):
+    X_arr, y, _, _ = prepared[(cutoff, group_name)]
+    splitter = StratifiedKFold(
+        n_splits=n_splits,
+        shuffle=True,
+        random_state=base_seed + trial,
+    )
+    return tuple(splitter.split(X_arr, y))
+
   def execute(unit: tuple[int, str, str, int, int]) -> str:
     cutoff, group_name, model_name, trial, fold = unit
     X_arr, y, classes, feature_names = prepared[(cutoff, group_name)]
-    train_idx, val_idx = _fold_indices(
-        X_arr, y, n_splits, base_seed, trial, fold
-    )
+    train_idx, val_idx = cached_splits(
+        cutoff, group_name, trial
+    )[fold]
     fold_started = time.perf_counter()
     in_flight = batch_workers["n"]
     fit_kwargs = dict(
@@ -604,15 +615,9 @@ def run_ablation_with_resume(
         svm_kernel=svm_kernel,
         svm_cache_size=svm_cache_size,
     )
-    if in_flight > 1:
-      with threadpool_limits(limits=1):
-        metrics, importances = train_mod.fit_and_score_fold(
-            X_arr[train_idx], y[train_idx], X_arr[val_idx], y[val_idx], **fit_kwargs
-        )
-    else:
-      metrics, importances = train_mod.fit_and_score_fold(
-          X_arr[train_idx], y[train_idx], X_arr[val_idx], y[val_idx], **fit_kwargs
-      )
+    metrics, importances = train_mod.fit_and_score_fold(
+        X_arr[train_idx], y[train_idx], X_arr[val_idx], y[val_idx], **fit_kwargs
+    )
     stored_model = _model_folder(model_name, svm_kernel)
     _write_json(
         _shard_path(
@@ -650,23 +655,62 @@ def run_ablation_with_resume(
   def drain(units: list[tuple[int, str, str, int, int]], in_flight: int) -> None:
     if not units:
       return
+
     batch_workers["n"] = in_flight
-    with ThreadPoolExecutor(max_workers=in_flight) as pool:
-      futures = {pool.submit(execute, unit): unit for unit in units}
-      for future in as_completed(futures):
+    remaining = iter(units)
+    max_pending = max(1, in_flight * 2)
+    limits = 1 if in_flight > 1 else None
+
+    with threadpool_limits(limits=limits):
+      pool = ThreadPoolExecutor(max_workers=in_flight)
+      futures = {}
+
+      def submit_next():
         try:
-          message = future.result()
-        except BaseException as exc:
-          errors.append(exc)
-          continue
-        with print_lock:
-          counter["n"] += 1
-          elapsed = time.perf_counter() - started
-          print(
-              f"[{skipped + counter['n']}/{skipped + len(pending)}] {message} | "
-              f"elapsed={elapsed:.1f}s",
-              flush=True,
+          unit = next(remaining)
+        except StopIteration:
+          return False
+
+        futures[pool.submit(execute, unit)] = unit
+        return True
+
+      try:
+        for _ in range(max_pending):
+          if not submit_next():
+            break
+
+        while futures:
+          completed, _ = wait(
+              futures,
+              return_when=FIRST_COMPLETED,
           )
+
+          for future in completed:
+            futures.pop(future)
+
+            try:
+              message = future.result()
+            except Exception as exc:
+              errors.append(exc)
+            else:
+              with print_lock:
+                counter["n"] += 1
+                elapsed = time.perf_counter() - started
+                print(
+                    f"[{skipped + counter['n']}/{skipped + len(pending)}] {message} | "
+                    f"elapsed={elapsed:.1f}s",
+                    flush=True,
+                )
+
+            submit_next()
+
+      except BaseException:
+        for future in futures:
+          future.cancel()
+        raise
+
+      finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
   drain(tree_units, 1)
   drain(other_units, workers)
