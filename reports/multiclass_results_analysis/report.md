@@ -129,7 +129,7 @@ Top three RF features within each feature group, averaged across cutoffs:
 | all_features | first_score (19.7%), assessment_count (10.3%), score_change (7.6%) |
 | assessment_only | first_score (26.4%), assessment_count (17.4%), score_change (9.9%) |
 | engagement_assessment | first_score (19.7%), assessment_count (10.3%), score_change (7.9%) |
-| engagement_interaction | active_vle_days (10.8%), vle_event_count (8.6%), vle_clicks_homepage (7.6%) |
+| engagement_interaction | active_vle_days (10.4%), vle_event_count (8.4%), vle_clicks_homepage (7.7%) |
 | engagement_only | active_vle_days (11.9%), vle_event_count (10.2%), total_vle_clicks (9.4%) |
 | interaction_assessment | first_score (21.3%), assessment_count (13.7%), score_change (9.2%) |
 | interaction_only | interaction_click_share (38.9%), interaction_clicks (22.4%), vle_clicks_forumng (20.7%) |
@@ -142,15 +142,12 @@ Impurity-based importance is descriptive, can distribute or inflate importance a
 
 - Processed summary: 175 rows, 0 duplicate configuration keys.
 - Archive progress: 175/175 configurations marked complete.
-- Valid fold JSON records present: 42,750. The progress file expects 43,750 fold records.
-- Fold-level metric means and trial standard deviations reconcile with the processed summary for 171 archived configurations; maximum absolute difference: 3.33e-16.
-- The archive’s progress file marks configurations complete even when detailed fold files are absent for these combinations:
-- cutoff 20%, `engagement_interaction`, `rf`: 0/250 fold files (progress marks complete=True)
-- cutoff 20%, `engagement_interaction`, `xgb`: 0/250 fold files (progress marks complete=True)
-- cutoff 20%, `engagement_interaction`, `lr`: 0/250 fold files (progress marks complete=True)
-- cutoff 20%, `engagement_interaction`, `nb`: 0/250 fold files (progress marks complete=True)
+- Valid fold JSON records present: 43,750. The progress file expects 43,750 fold records.
+- Fold-level metric means and trial standard deviations reconcile with the processed summary for 175 archived configurations; maximum absolute difference: 3.33e-16.
+- Fold shard completeness:
+- All expected fold records are present.
 
-The processed aggregate summary still includes all 175 configurations, so the descriptive score tables above cover the complete published result set. The detailed archive supports fold-level fit-time analysis and mean/std reconciliation for the configurations whose fold files are present; it does not support paired trial/fold reanalysis for the four missing combinations.
+All expected fold records are present, so the archive supports fold-level reanalysis for every configuration. Fold-level metric reconciliation and runtime summaries use the archived records.
 
 ## Per-fold runtime
 
@@ -158,11 +155,11 @@ The processed aggregate summary still includes all 175 configurations, so the de
 
 | Model | Archived folds | Mean seconds | Median seconds | 90th percentile seconds |
 | --- | --- | --- | --- | --- |
-| Logistic Regression | 8500 | 2.02 | 1.76 | 3.38 |
-| Gaussian Naive Bayes | 8500 | 0.84 | 0.87 | 1.58 |
-| Random Forest | 8500 | 27.14 | 23.12 | 44.55 |
+| Logistic Regression | 8750 | 2.01 | 1.75 | 3.33 |
+| Gaussian Naive Bayes | 8750 | 0.86 | 0.88 | 1.59 |
+| Random Forest | 8750 | 27.19 | 25.46 | 44.38 |
 | Linear SVM | 8750 | 1.34 | 0.80 | 3.34 |
-| XGBoost | 8500 | 6.26 | 5.70 | 10.26 |
+| XGBoost | 8750 | 6.29 | 5.95 | 10.16 |
 
 ![Per-fold processing and model time by model](figures/per_fold_fit_time_by_model.png)
 
@@ -170,7 +167,6 @@ The processed aggregate summary still includes all 175 configurations, so the de
 
 - These results are repeated cross-validation estimates on one processed dataset; they do not measure performance on an external cohort or deployment setting.
 - The standard deviations summarize trial-level CV means. No significance tests are reported; repeated splits share observations and should not be treated as independent samples.
-- The four missing fold-shard groups limit fold-level auditing/runtime comparisons, although all aggregate configurations are present in the processed summary.
 - RF impurity importance is not causal and can be unstable under correlated features.
 
 ## Reproduce this report

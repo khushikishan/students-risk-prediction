@@ -392,7 +392,17 @@ def build_report(
         f"- cutoff {r.cutoff}%, `{r.feature_group}`, `{r.model}`: "
         f"{r.fold_files}/{r.folds_expected} fold files (progress marks complete={r.progress_complete})"
         for r in missing_folds.itertuples(index=False)
-    ) or "- None."
+    ) or "- All expected fold records are present."
+    archive_detail = (
+        "All expected fold records are present, so the archive supports fold-level reanalysis for every configuration."
+        if missing_folds.empty
+        else "The processed aggregate summary still includes all configurations, but missing fold shards limit paired fold-level reanalysis."
+    )
+    archive_limitation = (
+        "- Missing fold shards limit fold-level auditing and runtime comparisons.\n"
+        if not missing_folds.empty
+        else ""
+    )
 
     overall_display = overall.copy()
     for column in overall_display.columns[1:]:
@@ -498,10 +508,10 @@ Impurity-based importance is descriptive, can distribute or inflate importance a
 - Archive progress: {archive_stats['progress_complete']}/{archive_stats['progress_rows']} configurations marked complete.
 - Valid fold JSON records present: {archive_stats['fold_rows']:,}. The progress file expects {int(progress['folds_expected'].sum()):,} fold records.
 - {recon_text}
-- The archive’s progress file marks configurations complete even when detailed fold files are absent for these combinations:
+- Fold shard completeness:
 {missing_lines}
 
-The processed aggregate summary still includes all 175 configurations, so the descriptive score tables above cover the complete published result set. The detailed archive supports fold-level fit-time analysis and mean/std reconciliation for the configurations whose fold files are present; it does not support paired trial/fold reanalysis for the four missing combinations.
+{archive_detail} Fold-level metric reconciliation and runtime summaries use the archived records.
 
 ## Per-fold runtime
 
@@ -518,8 +528,7 @@ The processed aggregate summary still includes all 175 configurations, so the de
 
 - These results are repeated cross-validation estimates on one processed dataset; they do not measure performance on an external cohort or deployment setting.
 - The standard deviations summarize trial-level CV means. No significance tests are reported; repeated splits share observations and should not be treated as independent samples.
-- The four missing fold-shard groups limit fold-level auditing/runtime comparisons, although all aggregate configurations are present in the processed summary.
-- RF impurity importance is not causal and can be unstable under correlated features.
+{archive_limitation}- RF impurity importance is not causal and can be unstable under correlated features.
 
 ## Reproduce this report
 
