@@ -2,6 +2,8 @@
 
 This project uses the Open University Learning Analytics Dataset (OULAD) to predict students who may be at risk of failing or withdrawing from a course. It uses student information, assessment performance, and learning activity to build classification models.
 
+The project also looks at changes in student performance throughout a course, how early at-risk students can be identified, and which sources of student data are most useful for prediction.
+
 ## Run and save on another machine
 
 Check out this branch. Finished folds are already in `data/runs/`. Also keep `data/processed/combined_features.csv`. Stopping a run keeps every finished fold. The run folder name must contain `59d3fff37215`. A different name means the dataset file does not match.
@@ -23,6 +25,10 @@ python run_fast_resume.py --task binary --track svm --svm-kernel linear
 The same command skips folds already in `data/runs/`. Fast and SVM can run on two machines at the same time. Do not start the same command twice. Progress: `python run_fast_resume.py --status`.
 
 Copy `data/runs/` back, then rebuild the tables with `python run_fast_resume.py --merge-only`. Each run folder gets `summary.csv`. A command also writes `data/processed/<task>_fast_ablation_summary.csv` or `<task>_svm_ablation_summary.csv` when it finishes.
+
+The completed multiclass experiment results are also stored in `data/archives/multiclass_results_complete.tar.gz`. This archive contains saved fold results, experiment checkpoints and summaries.
+
+The experiment summaries needed for the analysis are already included in `data/processed/`, so the models do not need to be trained again to reproduce the analysis.
 
 ## Dataset
 
@@ -65,6 +71,34 @@ The features include assessment count, mean score, weighted mean score, minimum 
 
 Only assessments submitted by each cutoff are included. Submission dates are used as an approximation of when assessment scores become available.
 
+### Engagement and Interaction Features
+
+Engagement features describe how students use the virtual learning environment, including total clicks, number of active days, frequency of activity and usage of different course resources.
+
+Interaction features focus on collaborative activities such as discussion forums, wikis and other collaborative learning tools. They also include the proportion of VLE clicks associated with interaction activities.
+
+Like the assessment features, these are calculated using the information available at each course cutoff.
+
+Some general engagement features include activity from collaborative tools, so the engagement and interaction groups are not completely independent in terms of the information they capture.
+
+These features only reflect activity recorded in the VLE. Offline study and discussions outside the platform are not captured.
+
+### Feature Groups
+
+To compare the usefulness of different types of student data, the features are divided into seven configurations:
+
+| Configuration | Features |
+|---|---|
+| `engagement_only` | Engagement |
+| `interaction_only` | Interaction |
+| `assessment_only` | Assessment |
+| `engagement_interaction` | Engagement and interaction |
+| `engagement_assessment` | Engagement and assessment |
+| `interaction_assessment` | Interaction and assessment |
+| `all_features` | Engagement, interaction and assessment |
+
+This allows us to compare individual sources of information as well as different combinations of features.
+
 ## Regenerating the Combined Feature Dataset
 
 Place the OULAD source files in `data/raw/`: `studentInfo.csv`, `courses.csv`,
@@ -91,6 +125,181 @@ resuming experiments that validate results against a dataset hash.
 The combined dataset contains student enrollment features across the five
 course cutoffs: 20%, 40%, 60%, 80%, and 100%.
 
+## Classification Models
+
+Five classification models were used for both binary and multiclass prediction:
+
+- Logistic Regression (LR)
+- Support Vector Machine (SVM)
+- Naive Bayes (NB)
+- Random Forest (RF)
+- XGBoost (XGB)
+
+The models are evaluated separately at each of the five course cutoffs to see how prediction performance changes as more student information becomes available.
+
+The shared model implementation and feature group definitions are in `src/models/rf_xgboost_train.py`.
+
+The binary experiment pipeline is in `src/models/binary_experiments.py`, while `src/models/fast_ablation_pipeline.py` supports the resumable feature group experiments.
+
+### Cross-Validation
+
+The final experiments use 25 trials of stratified 10-fold cross-validation. Each trial uses a different random seed to shuffle the data.
+
+Missing values are handled using median imputation fitted on the training data. Feature scaling is used where needed, particularly for LR and SVM.
+
+SMOTE is applied only to the training portion of each fold to address class imbalance. The validation data is not oversampled.
+
+For experiments involving multiple course cutoffs in the same dataset, grouped cross-validation is supported to prevent records belonging to the same student enrollment from appearing in both training and validation sets.
+
+The metrics used to evaluate the models are:
+
+- Precision
+- Recall
+- F1-score
+- ROC-AUC
+
+Multiclass precision, recall and F1-score use macro averaging. Multiclass ROC-AUC uses a one-vs-rest approach.
+
+The fold scores are averaged within each trial, and the mean and standard deviation across the 25 trials are reported.
+
+### SVM Optimization
+
+The final SVM experiments use a linear model with probability calibration.
+
+The original SVM implementation was considerably slower than the other models, particularly when running the full feature group experiments. The optimized implementation uses `LinearSVC` to reduce training time while still supporting ROC-AUC evaluation through calibrated probabilities.
+
+More details about the optimization and checkpointing approach can be found in `docs/SVM_OPTIMIZATION_AND_PIPELINE_DESIGN.md`.
+
+## Experiment Results
+
+### Binary Classification
+
+The binary experiments were performed using all features across the five course cutoffs.
+
+With five models and five cutoffs, this gives 25 experiment configurations.
+
+Each configuration contains 25 trials of 10-fold cross-validation, giving a total of 6,250 fold evaluations.
+
+The results are saved in `data/processed/binary_experiments/`.
+
+| File | Description |
+|---|---|
+| `summary.csv` | Mean and standard deviation of the metrics for each model and cutoff |
+| `all_trials.csv` | Results from all 25 trials for each configuration |
+| `<model>_<cutoff>.csv` | Individual trial results for a model and cutoff |
+| `<model>_<cutoff>_config.json` | Experiment settings used for that configuration |
+
+### Multiclass Classification
+
+For multiclass classification, we evaluated all seven feature configurations using the five models at each course cutoff.
+
+This gives:
+
+- 5 models
+- 5 course cutoffs
+- 7 feature configurations
+- 175 experiment configurations
+- 43,750 fold evaluations across the final experiment configurations
+
+The results allow us to compare both model performance and the usefulness of different feature groups.
+
+| File | Description |
+|---|---|
+| `data/processed/multiclass_all_ablation_summary.csv` | Combined multiclass results for all five models and seven feature configurations |
+| `data/processed/multiclass_fast_ablation_summary.csv` | Summary produced by the resumable ablation pipeline |
+| `data/processed/multiclass_rf_feature_importances.csv` | Random Forest feature importance results |
+| `data/archives/multiclass_results_complete.tar.gz` | Archived experiment results, checkpoints and summaries |
+
+### Experiment Checkpoints and Recovery
+
+The resumable pipeline saves completed folds separately so that interrupted experiments can continue without repeating completed work.
+
+During the final review of the multiclass results, we found that the individual fold records were missing for four configurations at the 20% cutoff using engagement and interaction features.
+
+The affected models were LR, NB, RF and XGBoost.
+
+We reran these four configurations using the original dataset fingerprint, random seeds and experiment settings. This regenerated 1,000 fold records.
+
+The affected summary rows and Random Forest feature importance results were updated to match the regenerated records. The corresponding records in the archive were also updated.
+
+Some of the regenerated scores differed slightly from the original aggregate scores, so the updated summaries use the regenerated results rather than the previous values.
+
+## Temporal and Feature Group Analysis
+
+The analysis uses the completed experiment summaries rather than training the models again.
+
+### Temporal Analysis
+
+`src/analysis/temporal_analysis.py` compares the performance of all five models across the five course cutoffs for both binary and multiclass classification using all features.
+
+The analysis looks at:
+
+- Performance at each cutoff.
+- Overall improvement between the 20% and 100% cutoffs.
+- Relative improvement in each metric.
+- Performance changes between consecutive cutoffs.
+- Whether performance consistently improves throughout the course.
+
+The purpose is to understand how early useful predictions can be made, rather than only looking at performance at the end of the course.
+
+### Feature Group Comparison
+
+`src/analysis/feature_comparison.py` uses the 175 multiclass experiment configurations to compare individual and combined feature groups.
+
+We compare average performance across models, identify the best feature configuration for each model and cutoff, and look at how feature group performance changes throughout the course.
+
+We also compare the all-features configuration with configurations where one feature group has been removed. This helps us understand how much each group contributes to prediction performance.
+
+The contribution of a feature group is calculated as:
+
+    Contribution = Full feature score - Reduced feature score
+
+A negative contribution means that removing the feature group improved performance for that particular configuration.
+
+This is a comparison of predictive performance, not a measure of causation.
+
+### Running the Analysis
+
+From the repository root:
+
+```bash
+python src/analysis/temporal_analysis.py
+python src/analysis/feature_comparison.py
+```
+
+The scripts read the existing binary and multiclass experiment summaries.
+
+The generated files are saved in `data/processed/analysis/`.
+
+| File | Description |
+|---|---|
+| `temporal_comparison.csv` | Model performance across the five cutoffs |
+| `temporal_intervals.csv` | Performance changes between consecutive cutoffs |
+| `feature_group_comparison.csv` | Average performance of each feature group |
+| `feature_group_by_model.csv` | Best feature configurations for each model |
+| `feature_group_cutoffs.csv` | Changes in feature group performance over time |
+| `feature_contribution.csv` | Performance differences after removing feature groups |
+
+### Main Findings
+
+All five models improved as more course information became available when using all features.
+
+XGBoost and Random Forest generally performed best, while Naive Bayes had the highest recall in binary classification but lower precision and F1-scores.
+
+Assessment was the strongest individual feature group in the multiclass experiments. However, combining all three feature groups did not always give the best results. The usefulness of engagement and interaction features varied depending on the model and cutoff.
+
+Although the highest scores were obtained at the 100% cutoff, predictions made earlier in the course are more useful for identifying students who may still benefit from intervention.
+
+The detailed results, comparisons and limitations are discussed in `docs/temporal_and_feature_analysis.md`.
+
+### Feature Importance
+
+Random Forest feature importance results are saved in `data/processed/multiclass_rf_feature_importances.csv`.
+
+These results can be used to examine the importance assigned to individual features across the different course cutoffs and feature configurations.
+
+This differs from the feature group contribution analysis, which compares model performance after removing an entire group of features.
+
 ## Testing
 
 Data validation tests are in `tests/test_data.py`.
@@ -102,20 +311,93 @@ python -m pytest tests/test_data.py -v
 
 The tests check enrollment coverage, duplicate records, target labels, assessment counts, missing scores, score ranges, score changes, and assessment cutoff filtering.
 
+Additional tests were added throughout the project as the preprocessing, model training and analysis pipelines were developed.
+
+| Test File | Purpose |
+|---|---|
+| `test_data.py` | Data preparation and assessment feature validation |
+| `test_engagement_interaction_features.py` | Engagement and interaction feature generation |
+| `test_ablation_subsets.py` | Feature group definitions and subsets |
+| `test_assignment_outputs.py` | Experiment output requirements |
+| `test_classical_models.py` | Classical classification models |
+| `test_rf_xgboost_train.py` | Random Forest and XGBoost training helpers |
+| `test_binary_experiments.py` | Binary experiment pipeline |
+| `test_fast_ablation_pipeline.py` | Resumable ablation pipeline |
+| `test_group_isolation.py` | Student enrollment isolation during cross-validation |
+| `test_shard_resume.py` | Checkpointing and experiment recovery |
+| `test_temporal_analysis.py` | Temporal performance and improvement calculations |
+| `test_feature_comparison.py` | Feature group comparisons and contribution calculations |
+
+The analysis tests use small datasets with known scores so that the expected results can be calculated independently.
+
+They also check how the analysis scripts handle missing configurations, duplicate experiments and invalid metric values.
+
+To run the analysis tests:
+
+```bash
+python -m pytest tests/test_temporal_analysis.py tests/test_feature_comparison.py -v
+```
+
+To run the full project test suite:
+
+```bash
+python -m pytest -q
+```
+
+## Documentation
+
+Further details about the implementation, methodology and results can be found in the following files:
+
+- `docs/feature_engineering_methodology_and_tradeoffs.md` — feature engineering decisions, methodology and tradeoffs.
+- `docs/feature_group_and_validation_methodology.md` — feature group definitions, cross-validation and data leakage prevention.
+- `docs/SVM_OPTIMIZATION_AND_PIPELINE_DESIGN.md` — SVM optimization, experiment checkpointing and pipeline design.
+- `docs/temporal_and_feature_analysis.md` — temporal prediction results, feature group comparisons, findings and limitations.
+
 ## Project Structure
 
 students-risk-prediction/
 ├── data/
 │   ├── raw/                                      # Original OULAD CSVs (not committed)
+│   ├── archives/                                 # Archived experiment results
+│   │   └── multiclass_results_complete.tar.gz
+│   ├── runs/                                     # Experiment checkpoints and fold results
 │   └── processed/                                # Processed datasets and experiment results
+│       ├── binary_experiments/                   # Binary experiment summaries and trial results
+│       ├── analysis/                             # Temporal and feature comparison results
+│       ├── combined_features.csv
+│       ├── multiclass_all_ablation_summary.csv
+│       ├── multiclass_fast_ablation_summary.csv
+│       └── multiclass_rf_feature_importances.csv
 ├── docs/
 │   ├── SVM_OPTIMIZATION_AND_PIPELINE_DESIGN.md
 │   ├── feature_engineering_methodology_and_tradeoffs.md
-│   └── feature_group_and_validation_methodology.md
+│   ├── feature_group_and_validation_methodology.md
+│   └── temporal_and_feature_analysis.md
 ├── src/
 │   ├── data_prep/                                # Target and feature generation
+│   ├── analysis/                                 # Experiment analysis and plotting
+│   │   ├── plot_cutoff_curves.py
+│   │   ├── temporal_analysis.py
+│   │   └── feature_comparison.py
+│   ├── runners/                                  # Binary and multiclass runners
 │   └── models/
+│       ├── binary_experiments.py                 # Binary classification experiments
 │       ├── fast_ablation_pipeline.py              # Cross-validation, checkpointing, and resume
 │       ├── rf_xgboost_train.py                    # Shared model and feature-group helpers
 │       └── runners/                               # Binary and multiclass entry points
+├── run_fast_resume.py                             # Entry point for resumable experiments
+├── requirements.txt                              # Project dependencies
+├── README.md
 └── tests/                                         # Data, model, and enrollment-isolation tests
+    ├── test_data.py
+    ├── test_engagement_interaction_features.py
+    ├── test_ablation_subsets.py
+    ├── test_assignment_outputs.py
+    ├── test_classical_models.py
+    ├── test_rf_xgboost_train.py
+    ├── test_binary_experiments.py
+    ├── test_fast_ablation_pipeline.py
+    ├── test_group_isolation.py
+    ├── test_shard_resume.py
+    ├── test_temporal_analysis.py
+    └── test_feature_comparison.py
