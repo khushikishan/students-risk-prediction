@@ -1,3 +1,4 @@
+import json
 import pandas as pd
 from pathlib import Path
 
@@ -24,6 +25,49 @@ def load_results():
     # using all features for temporal comparison
     multiclass = multiclass[multiclass["feature_group"] == "all_features"].copy()
 
+    # loading binary experiment configurations
+    config_rows = []
+
+    for model in models:
+        for cutoff in cutoffs:
+
+            path = (
+                processed / "binary_experiments"
+                / f"{model}_{cutoff}_config.json"
+            )
+
+            try:
+                with open(path) as file:
+                    config = json.load(file)
+            except (OSError, ValueError) as error:
+                raise ValueError(
+                    f"Missing or invalid binary config: {path}"
+                ) from error
+
+            if not isinstance(config, dict):
+                raise ValueError(f"Invalid binary config: {path}")
+
+            if config.get("model") != model or config.get("cutoff") != cutoff:
+                raise ValueError(
+                    f"Binary config does not match model/cutoff: {path}"
+                )
+
+            config_rows.append({
+                "model": model,
+                "cutoff": cutoff,
+                "config_trials": config.get("n_trials"),
+                "config_splits": config.get("n_splits")
+            })
+
+    configs = pd.DataFrame(config_rows)
+
+    binary = binary.merge(
+        configs,
+        on=["model", "cutoff"],
+        how="left",
+        validate="one_to_one"
+    )
+
     results = pd.concat([binary, multiclass], ignore_index=True)
 
     return results
@@ -48,6 +92,20 @@ def validate_results(results):
 
         if not data["n_trials"].eq(25).all():
             raise ValueError(f"Incomplete trials for {task}")
+
+        # checking trial and fold counts
+        if task == "binary":
+
+            if "config_trials" not in data or not data["config_trials"].eq(25).all():
+                raise ValueError("Incomplete trials in binary config files")
+
+            if "config_splits" not in data or not data["config_splits"].eq(10).all():
+                raise ValueError("Incorrect fold count in binary config files")
+
+        else:
+
+            if "n_splits" not in data or not data["n_splits"].eq(10).all():
+                raise ValueError("Incorrect fold count for multiclass")
 
         for metric in metrics:
 

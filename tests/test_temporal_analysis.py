@@ -1,3 +1,4 @@
+import json
 import pandas as pd
 import pytest
 
@@ -19,7 +20,10 @@ def results():
                     "model": model,
                     "cutoff": cutoff,
                     "feature_group": "all_features",
-                    "n_trials": 25
+                    "n_trials": 25,
+                    "n_splits": 10,
+                    "config_trials": 25 if task == "binary" else float("nan"),
+                    "config_splits": 10 if task == "binary" else float("nan")
                 }
 
                 row["f1_mean"] = score
@@ -39,7 +43,15 @@ def save_results(results, folder):
     binary = results[results["task"] == "binary"].copy()
     multiclass = results[results["task"] == "multiclass"].copy()
 
-    binary = binary.drop(columns=["task", "feature_group"])
+    binary = binary.drop(columns=[
+        "task", "feature_group", "n_splits",
+        "config_trials", "config_splits"
+    ])
+
+    multiclass = multiclass.drop(columns=[
+        "config_trials", "config_splits"
+    ])
+
     multiclass["model"] = multiclass["model"].replace("svm", "svm_linear")
 
     # include another feature group to check filtering
@@ -50,6 +62,20 @@ def save_results(results, folder):
     multiclass = pd.concat([multiclass, assessment], ignore_index=True)
 
     (folder / "binary_experiments").mkdir()
+
+    for model in ta.models:
+        for cutoff in ta.cutoffs:
+            path = (
+                folder / "binary_experiments"
+                / f"{model}_{cutoff}_config.json"
+            )
+
+            path.write_text(json.dumps({
+                "model": model,
+                "cutoff": cutoff,
+                "n_trials": 25,
+                "n_splits": 10
+            }))
 
     binary.to_csv(
         folder / "binary_experiments" / "summary.csv",
@@ -294,3 +320,87 @@ def test_temporal_output_files(results, tmp_path, monkeypatch):
     ].iloc[0]
 
     assert row["f1_change"] == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("folds", [5, 0, None])
+def test_binary_rejects_wrong_fold_count(results, tmp_path, monkeypatch, folds):
+    save_results(results, tmp_path)
+
+    path = (
+        tmp_path / "binary_experiments"
+        / "rf_20_config.json"
+    )
+
+    config = json.loads(path.read_text())
+
+    if folds is None:
+        config.pop("n_splits")
+    else:
+        config["n_splits"] = folds
+
+    path.write_text(json.dumps(config))
+
+    monkeypatch.setattr(ta, "processed", tmp_path)
+
+    with pytest.raises(ValueError, match="Incorrect fold count in binary config files"):
+        ta.validate_results(ta.load_results())
+
+
+def test_missing_binary_config(results, tmp_path, monkeypatch):
+    save_results(results, tmp_path)
+
+    path = (
+        tmp_path / "binary_experiments"
+        / "rf_20_config.json"
+    )
+
+    path.unlink()
+
+    monkeypatch.setattr(ta, "processed", tmp_path)
+
+    with pytest.raises(ValueError, match="Missing or invalid binary config"):
+        ta.load_results()
+
+
+@pytest.mark.parametrize("folds", [5, 0, None])
+def test_multiclass_rejects_wrong_fold_count(results, tmp_path, monkeypatch, folds):
+    save_results(results, tmp_path)
+
+    path = tmp_path / "multiclass_all_ablation_summary.csv"
+    multiclass = pd.read_csv(path)
+
+    if folds is None:
+        multiclass = multiclass.drop(columns=["n_splits"])
+    else:
+        mask = (
+            (multiclass["model"] == "rf") &
+            (multiclass["cutoff"] == 20) &
+            (multiclass["feature_group"] == "all_features")
+        )
+
+        multiclass.loc[mask, "n_splits"] = folds
+
+    multiclass.to_csv(path, index=False)
+
+    monkeypatch.setattr(ta, "processed", tmp_path)
+
+    with pytest.raises(ValueError, match="Incorrect fold count for multiclass"):
+        ta.validate_results(ta.load_results())
+
+
+def test_binary_rejects_wrong_config_trials(results, tmp_path, monkeypatch):
+    save_results(results, tmp_path)
+
+    path = (
+        tmp_path / "binary_experiments"
+        / "rf_20_config.json"
+    )
+
+    config = json.loads(path.read_text())
+    config["n_trials"] = 5
+    path.write_text(json.dumps(config))
+
+    monkeypatch.setattr(ta, "processed", tmp_path)
+
+    with pytest.raises(ValueError, match="Incomplete trials in binary config files"):
+        ta.validate_results(ta.load_results())
