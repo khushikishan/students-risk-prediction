@@ -1,0 +1,8 @@
+Feature group,Top RF features across cutoffs
+all_features,"first_score (19.7%), assessment_count (10.3%), score_change (7.6%)"
+assessment_only,"first_score (26.4%), assessment_count (17.4%), score_change (9.9%)"
+engagement_assessment,"first_score (19.7%), assessment_count (10.3%), score_change (7.9%)"
+engagement_interaction,"active_vle_days (10.4%), vle_event_count (8.4%), vle_clicks_homepage (7.7%)"
+engagement_only,"active_vle_days (11.9%), vle_event_count (10.2%), total_vle_clicks (9.4%)"
+interaction_assessment,"first_score (21.3%), assessment_count (13.7%), score_change (9.2%)"
+interaction_only,"interaction_click_share (38.9%), interaction_clicks (22.4%), vle_clicks_forumng (20.7%)"
