@@ -22,7 +22,7 @@ These two demos are designed to take about 30–45 seconds each. They use the pr
 From the repository root, run:
 
 ```powershell
-python src/analysis/plot_model_performance.py
+python -m src.analysis.plot_model_performance
 ```
 
 ## Demo 2: Multiclass feature-group comparison
@@ -45,8 +45,8 @@ python src/analysis/plot_model_performance.py
 From the repository root, run:
 
 ```powershell
-python src/analysis/feature_comparison.py
-python src/analysis/plot_feature_groups.py
+python -m src.analysis.feature_comparison
+python -m src.analysis.plot_feature_groups
 ```
 
 ## Recording notes
