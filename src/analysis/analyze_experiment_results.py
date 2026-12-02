@@ -40,9 +40,6 @@ BINARY_MODELS = {
     "xgb": "XGBoost",
 }
 METRICS = ("precision", "recall", "f1", "roc_auc")
-SOURCE_BINARY_COMMIT = "af2c4b292eb6c737dba1962da21118d744d20a1c"
-ANALYSIS_COMMIT = "d09c099"
-SOURCE_IMPORTANCE_COMMIT = "0f18b187d7061fe4ea2eecde2ec9ce49a079941d"
 
 
 def fmt(value: float, digits: int = 3) -> str:
@@ -340,7 +337,7 @@ def build_report() -> Path:
 
 ## Scope and source data
 
-This report combines the completed binary experiments with the complete multiclass ablation results. Binary summary and trial records are copied from `origin/feature/binary-experiments` at `{SOURCE_BINARY_COMMIT}`. Fold metrics and permutation-importance files were added by teammate commit `{SOURCE_IMPORTANCE_COMMIT}`. Multiclass summaries and Random Forest feature importances come from the current `main` result files, with the regenerated archive fix `{ANALYSIS_COMMIT}`.
+This report summarizes the completed binary and multiclass experiments. Binary performance and permutation-importance results are based on the completed summary, trial, and importance records. Multiclass performance and Random Forest importance are read from the processed summaries and archived cross-validation results.
 
 Binary results cover 5 models × 5 cutoffs, with 25 repeated stratified 10-fold trials per context. Binary precision, recall, and F1 are for the at-risk class (`at_risk=1`, fail or withdraw); ROC-AUC uses at-risk scores. Each reported trial is a mean over its 10 validation folds. Multiclass results cover {multiclass['cutoff'].nunique()} cutoffs × {multiclass['feature_group'].nunique()} feature groups × {multiclass['model'].nunique()} models, with 25 trials × 10 folds per context; precision, recall, and F1 are macro-averaged, and ROC-AUC is macro one-vs-rest. The two tasks are reported separately because their target classes and F1 averaging differ.
 
@@ -378,7 +375,7 @@ Top at-risk-class F1 model by cutoff:
 
 ![Binary F1 heatmap by model and cutoff](figures/{figures['binary_heatmap'].name})
 
-The binary trial file contains {len(trials)} rows, with 25 trial means for each of 25 model/cutoff contexts. Its aggregate means and population standard deviations match `summary.csv` within 1e-10. The new fold file contains 6,250 records; averaging its ten folds within each trial reproduces `all_trials.csv` with maximum metric difference {fold_reconciliation_error:.2e}.
+The binary trial file contains {len(trials)} rows, with 25 trial means for each of 25 model/cutoff contexts. Its aggregate means and population standard deviations match `summary.csv` within 1e-10. The 6,250 fold-level metric records reproduce the saved trial means when averaged across each trial's ten folds, within numerical precision.
 
 ## Multiclass performance
 
@@ -388,7 +385,7 @@ Across the 35 cutoff/feature-group contexts, **{best_multi['Model']}** has the h
 
 ## Feature importance
 
-The binary teammate update provides fold-level permutation importance for all five models: 36 features × 5 cutoffs × 250 folds per model/cutoff, using three permutations on each held-out fold and ROC-AUC decrease as the importance measure. The table below averages importance equally across the five cutoffs; top-10 cutoff share summarizes ranking consistency. Positive values indicate ROC-AUC loss when a feature is shuffled; near-zero or negative values indicate little incremental contribution in this setup.
+Fold-level permutation importance was calculated for all five binary models using 36 features, five cutoffs, and 250 validation folds per model/cutoff. Each feature was permuted three times within each held-out fold; importance is the resulting decrease in ROC-AUC. The table averages importance equally across cutoffs, and the top-10 cutoff share indicates how consistently each feature ranks among the top ten. Positive values indicate ROC-AUC loss when a feature is shuffled; values near zero or below indicate little incremental predictive value in this evaluation.
 
 {markdown_table(perm_top)}
 
@@ -427,7 +424,7 @@ From the repository root, regenerate both this report and the detailed multiclas
 python -m src.analysis.analyze_experiment_results
 ```
 
-The binary summary and trial CSVs are committed alongside this report. Importance source files are in `data/processed/binary_importance/`; the multiclass source files are `data/processed/multiclass_all_ablation_summary.csv`, `data/processed/multiclass_rf_feature_importances.csv`, and `data/archives/multiclass_results_complete.tar.gz`.
+Binary summary and trial inputs are stored in `reports/experiment_performance_analysis/source/binary_experiments/`; fold metrics and importance outputs are in `data/processed/binary_importance/`. Multiclass inputs are `data/processed/multiclass_all_ablation_summary.csv`, `data/processed/multiclass_rf_feature_importances.csv`, and `data/archives/multiclass_results_complete.tar.gz`.
 """
     report_path = OUTPUT_DIR / "report.md"
     report_path.write_text(content, encoding="utf-8")
