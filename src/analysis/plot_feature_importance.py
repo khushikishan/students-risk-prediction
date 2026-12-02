@@ -25,7 +25,7 @@ def plot_model_importance(data, model):
 
     model_data = data[data["model"] == model]
 
-    fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+    fig, axes = plt.subplots(1, 2, figsize=(15, 6), sharex=True)
 
     for ax, cutoff in zip(axes, [20, 100]):
 
