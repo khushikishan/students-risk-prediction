@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -23,7 +22,10 @@ from src.models.rf_xgboost_train import (
     evaluate_fold_metrics,
 )
 
-from src.models.fast_ablation_pipeline import build_svm_for_fold
+from src.models.fast_ablation_pipeline import (
+    build_svm_for_fold,
+    file_sha256
+)
 
 
 root = Path(__file__).resolve().parent
@@ -48,7 +50,7 @@ expected_hash = (
 
 
 def check_configs(selected_models):
-    data_hash = hashlib.sha256(dataset.read_bytes()).hexdigest()
+    data_hash = file_sha256(dataset)
 
     if data_hash != expected_hash:
         raise ValueError("Dataset fingerprint mismatch")
