@@ -7,6 +7,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import TwoSlopeNorm
 import numpy as np
 import pandas as pd
 
@@ -25,6 +26,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE_DIR = ROOT / "reports/experiment_performance_analysis/source/binary_experiments"
 BINARY_SUMMARY = SOURCE_DIR / "summary.csv"
 BINARY_TRIALS = SOURCE_DIR / "all_trials.csv"
+BINARY_FOLD_METRICS = ROOT / "data/processed/binary_importance/fold_metrics.csv"
+BINARY_PERMUTATION = ROOT / "data/processed/binary_importance/permutation_importances.csv"
+BINARY_PERMUTATION_SUMMARY = ROOT / "data/processed/binary_importance/permutation_importances_summary.csv"
+BINARY_NATIVE_SUMMARY = ROOT / "data/processed/binary_importance/native_importances_summary.csv"
 OUTPUT_DIR = ROOT / "reports/experiment_performance_analysis"
 FIGURE_DIR = OUTPUT_DIR / "figures"
 BINARY_MODELS = {
@@ -37,6 +42,7 @@ BINARY_MODELS = {
 METRICS = ("precision", "recall", "f1", "roc_auc")
 SOURCE_BINARY_COMMIT = "af2c4b292eb6c737dba1962da21118d744d20a1c"
 ANALYSIS_COMMIT = "d09c099"
+SOURCE_IMPORTANCE_COMMIT = "0f18b187d7061fe4ea2eecde2ec9ce49a079941d"
 
 
 def fmt(value: float, digits: int = 3) -> str:
@@ -72,7 +78,67 @@ def load_binary_results() -> tuple[pd.DataFrame, pd.DataFrame]:
     return summary, trials
 
 
-def save_binary_figures(summary: pd.DataFrame) -> dict[str, Path]:
+def load_binary_importances(trials: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """Validate the fold records, permutation importance, and their coverage."""
+    fold_metrics = pd.read_csv(BINARY_FOLD_METRICS)
+    fold_keys = ["model", "cutoff", "trial", "fold"]
+    if len(fold_metrics) != 6250 or fold_metrics.duplicated(fold_keys).any():
+        raise ValueError("Binary fold metrics must contain 6,250 unique fold records")
+    fold_counts = fold_metrics.groupby(["model", "cutoff", "trial"]).size()
+    if len(fold_counts) != 625 or not fold_counts.eq(10).all():
+        raise ValueError("Expected ten binary fold metrics for every model/cutoff/trial")
+    fold_means = fold_metrics.groupby(["model", "cutoff", "trial"], as_index=False)[list(METRICS)].mean()
+    merged = fold_means.merge(trials, on=["model", "cutoff", "trial"], suffixes=("_folds", "_trials"))
+    max_fold_metric_error = max(
+        (merged[f"{metric}_folds"] - merged[f"{metric}_trials"]).abs().max()
+        for metric in METRICS
+    )
+    if max_fold_metric_error > 1e-10:
+        raise ValueError(f"Binary fold metrics do not reconcile with all_trials.csv: {max_fold_metric_error}")
+
+    importance = pd.read_csv(BINARY_PERMUTATION_SUMMARY)
+    expected_rows = len(BINARY_MODELS) * 5 * 36
+    if len(importance) != expected_rows or importance.duplicated(["model", "cutoff", "feature"]).any():
+        raise ValueError("Binary permutation summary has missing or duplicate model/cutoff/feature rows")
+    if set(importance["model"]) != set(BINARY_MODELS) or set(importance["cutoff"]) != {20, 40, 60, 80, 100}:
+        raise ValueError("Binary permutation summary does not cover all models and cutoffs")
+    if not importance["complete"].astype(str).str.lower().eq("true").all() or not importance["n_folds"].eq(250).all():
+        raise ValueError("Binary permutation importance is incomplete for one or more configurations")
+    if importance["feature_group"].ne("all_features").any():
+        raise ValueError("Binary permutation importance must use the all_features group")
+
+    raw_importance = pd.read_csv(BINARY_PERMUTATION)
+    raw_keys = ["model", "cutoff", "trial", "fold", "feature"]
+    if len(raw_importance) != expected_rows * 250 or raw_importance.duplicated(raw_keys).any():
+        raise ValueError("Binary fold-level permutation file has missing or duplicate records")
+    if set(raw_importance["n_repeats"]) != {3}:
+        raise ValueError("Expected three permutations per feature and validation fold")
+    raw_summary = raw_importance.groupby(
+        ["model", "cutoff", "feature_group", "feature"], as_index=False
+    )["importance_mean"].agg(raw_mean="mean", raw_std="std", raw_folds="count")
+    checked = importance.merge(raw_summary, on=["model", "cutoff", "feature_group", "feature"])
+    if len(checked) != len(importance) or not checked["raw_folds"].eq(250).all():
+        raise ValueError("Fold-level permutation records do not cover every summary row")
+    perm_error = max(
+        (checked["importance_mean"] - checked["raw_mean"]).abs().max(),
+        (checked["importance_std"] - checked["raw_std"]).abs().max(),
+    )
+    if perm_error > 1e-10:
+        raise ValueError(f"Permutation summary does not reconcile with fold records: {perm_error}")
+
+    # Keep native tree importances as a separate artifact; they are not comparable across model families.
+    native = pd.read_csv(BINARY_NATIVE_SUMMARY)
+    if (
+        len(native) != 2 * 5 * 36
+        or set(native["model"]) != {"rf", "xgb"}
+        or not native["complete"].astype(str).str.lower().eq("true").all()
+        or not native["n_folds"].eq(250).all()
+    ):
+        raise ValueError("Expected complete native importance results for binary RF and XGBoost")
+    return importance, native, float(max_fold_metric_error)
+
+
+def save_binary_figures(summary: pd.DataFrame, importance: pd.DataFrame) -> dict[str, Path]:
     FIGURE_DIR.mkdir(parents=True, exist_ok=True)
     figures: dict[str, Path] = {}
     fig, ax = plt.subplots(figsize=(9, 5.5))
@@ -108,6 +174,27 @@ def save_binary_figures(summary: pd.DataFrame) -> dict[str, Path]:
     fig.tight_layout()
     figures["binary_heatmap"] = FIGURE_DIR / "binary_f1_model_cutoff_heatmap.png"
     fig.savefig(figures["binary_heatmap"], dpi=180)
+    plt.close(fig)
+
+    averaged = importance.groupby(["model", "feature"], as_index=False)["importance_mean"].mean()
+    matrix = averaged.pivot(index="feature", columns="model", values="importance_mean")
+    matrix = matrix.reindex(columns=list(BINARY_MODELS))
+    top_features = averaged.groupby("feature")["importance_mean"].mean().nlargest(5 * len(BINARY_MODELS)).index
+    matrix = matrix.loc[matrix.index.intersection(top_features)]
+    matrix = matrix.loc[matrix.mean(axis=1).sort_values().index]
+    low = min(float(matrix.min().min()), -1e-8)
+    high = max(float(matrix.max().max()), 1e-8)
+    fig, ax = plt.subplots(figsize=(9, max(5.2, .31 * len(matrix))))
+    image = ax.imshow(matrix.to_numpy(), cmap="RdBu_r", norm=TwoSlopeNorm(vmin=low, vcenter=0, vmax=high), aspect="auto")
+    ax.set_xticks(range(len(matrix.columns)), [BINARY_MODELS[m] for m in matrix.columns], rotation=20, ha="right")
+    ax.set_yticks(range(len(matrix.index)), matrix.index)
+    ax.set_xlabel("Model")
+    ax.set_ylabel("Feature")
+    ax.set_title("Binary permutation importance (mean ROC-AUC drop across cutoffs)")
+    fig.colorbar(image, ax=ax, label="Validation ROC-AUC decrease after permutation")
+    fig.tight_layout()
+    figures["binary_permutation"] = FIGURE_DIR / "binary_permutation_importance_by_model.png"
+    fig.savefig(figures["binary_permutation"], dpi=180)
     plt.close(fig)
     return figures
 
@@ -186,6 +273,7 @@ def make_multiclass_tables(summary: pd.DataFrame) -> tuple[pd.DataFrame, pd.Data
 
 def build_report() -> Path:
     binary, trials = load_binary_results()
+    binary_importance, binary_native, fold_reconciliation_error = load_binary_importances(trials)
     multiclass = pd.read_csv(SUMMARY_DEFAULT)
     required = {"task", "cutoff", "feature_group", "model", "f1_mean", "f1_std", "roc_auc_mean", "roc_auc_std"}
     if not required.issubset(multiclass.columns) or multiclass.duplicated(["task", "cutoff", "feature_group", "model"]).any():
@@ -198,13 +286,27 @@ def build_report() -> Path:
     audit, missing = audit_archive(progress, folds)
     binary_overall, binary_f1, binary_winners, binary_cutoff_tables = make_binary_tables(binary)
     multiclass_overall, fi_table, group_fi = make_multiclass_tables(multiclass)
-    figures = save_binary_figures(binary)
+    figures = save_binary_figures(binary, binary_importance)
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     binary_overall.to_csv(OUTPUT_DIR / "binary_model_performance.csv", index=False)
     multiclass_overall.to_csv(OUTPUT_DIR / "multiclass_model_performance.csv", index=False)
     fi_table.to_csv(OUTPUT_DIR / "multiclass_rf_feature_importance_ranked.csv", index=False)
     group_fi.to_csv(OUTPUT_DIR / "multiclass_rf_feature_importance_by_group.csv", index=False)
+
+    ranked_perm = binary_importance.groupby(["model", "feature"], as_index=False).agg(
+        mean_auc_drop=("importance_mean", "mean"),
+        across_cutoff_sd=("importance_mean", "std"),
+    )
+    ranks = binary_importance.assign(
+        rank=binary_importance.groupby(["model", "cutoff"])["importance_mean"].rank(ascending=False, method="min")
+    )
+    top10_share = ranks.assign(top10=ranks["rank"] <= 10).groupby(["model", "feature"])["top10"].mean()
+    ranked_perm = ranked_perm.merge(top10_share.rename("top10_cutoff_share"), on=["model", "feature"])
+    ranked_perm["model_label"] = ranked_perm["model"].map(BINARY_MODELS)
+    ranked_perm = ranked_perm.sort_values(["model", "mean_auc_drop"], ascending=[True, False])
+    ranked_perm.to_csv(OUTPUT_DIR / "binary_permutation_importance_ranked.csv", index=False)
+    binary_native.to_csv(OUTPUT_DIR / "binary_native_tree_importance_summary.csv", index=False)
 
     def rounded_table(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
         output = frame.copy()
@@ -218,6 +320,17 @@ def build_report() -> Path:
     imp_display["Mean importance (%)"] = imp_display["Mean importance (%)"].map(lambda x: fmt(float(x), 2))
     imp_display["Across-cutoff SD (pp)"] = imp_display["Across-cutoff SD (pp)"].map(lambda x: fmt(float(x), 2))
     imp_display["Top-10 cutoffs"] = imp_display["Top-10 cutoffs"].map(lambda x: f"{float(x):.0%}")
+    perm_top = ranked_perm.groupby("model", sort=False).head(5).copy()
+    perm_top["Model"] = perm_top["model_label"]
+    perm_top = perm_top.rename(columns={
+        "feature": "Feature",
+        "mean_auc_drop": "Mean ROC-AUC drop",
+        "across_cutoff_sd": "Across-cutoff SD",
+        "top10_cutoff_share": "Top-10 cutoff share",
+    })[["Model", "Feature", "Mean ROC-AUC drop", "Across-cutoff SD", "Top-10 cutoff share"]]
+    for col in ("Mean ROC-AUC drop", "Across-cutoff SD"):
+        perm_top[col] = perm_top[col].map(lambda x: fmt(float(x), 4))
+    perm_top["Top-10 cutoff share"] = perm_top["Top-10 cutoff share"].map(lambda x: f"{float(x):.0%}")
 
     nfolds_expected = int(progress["folds_expected"].sum())
     max_audit_gap = int((audit["folds_expected"] - audit["fold_files"]).clip(lower=0).sum())
@@ -227,7 +340,7 @@ def build_report() -> Path:
 
 ## Scope and source data
 
-This report combines the completed binary experiments with the complete multiclass ablation results. Binary summary and trial records are copied from `origin/feature/binary-experiments` at `{SOURCE_BINARY_COMMIT}`. Multiclass summaries and Random Forest feature importances come from the current `main` result files, with the regenerated archive fix `{ANALYSIS_COMMIT}`. The binary inputs included here are `source/binary_experiments/summary.csv` and `source/binary_experiments/all_trials.csv`.
+This report combines the completed binary experiments with the complete multiclass ablation results. Binary summary and trial records are copied from `origin/feature/binary-experiments` at `{SOURCE_BINARY_COMMIT}`. Fold metrics and permutation-importance files were added by teammate commit `{SOURCE_IMPORTANCE_COMMIT}`. Multiclass summaries and Random Forest feature importances come from the current `main` result files, with the regenerated archive fix `{ANALYSIS_COMMIT}`.
 
 Binary results cover 5 models × 5 cutoffs, with 25 repeated stratified 10-fold trials per context. Binary precision, recall, and F1 are for the at-risk class (`at_risk=1`, fail or withdraw); ROC-AUC uses at-risk scores. Each reported trial is a mean over its 10 validation folds. Multiclass results cover {multiclass['cutoff'].nunique()} cutoffs × {multiclass['feature_group'].nunique()} feature groups × {multiclass['model'].nunique()} models, with 25 trials × 10 folds per context; precision, recall, and F1 are macro-averaged, and ROC-AUC is macro one-vs-rest. The two tasks are reported separately because their target classes and F1 averaging differ.
 
@@ -265,7 +378,7 @@ Top at-risk-class F1 model by cutoff:
 
 ![Binary F1 heatmap by model and cutoff](figures/{figures['binary_heatmap'].name})
 
-The binary trial file contains {len(trials)} rows, with 25 trial means for each of 25 model/cutoff contexts. Its aggregate means and population standard deviations match `summary.csv` within 1e-10.
+The binary trial file contains {len(trials)} rows, with 25 trial means for each of 25 model/cutoff contexts. Its aggregate means and population standard deviations match `summary.csv` within 1e-10. The new fold file contains 6,250 records; averaging its ten folds within each trial reproduces `all_trials.csv` with maximum metric difference {fold_reconciliation_error:.2e}.
 
 ## Multiclass performance
 
@@ -275,7 +388,13 @@ Across the 35 cutoff/feature-group contexts, **{best_multi['Model']}** has the h
 
 ## Feature importance
 
-The available importance artifact is for **multiclass Random Forest**, not the binary runs. The binary runner records metrics and trial CSVs but does not save feature importance; this report does not infer binary importance from multiclass results. The multiclass ranking below uses the `all_features` group, averages RF impurity importance across five cutoffs, and reports top-10 cutoff frequency as a simple stability measure.
+The binary teammate update provides fold-level permutation importance for all five models: 36 features × 5 cutoffs × 250 folds per model/cutoff, using three permutations on each held-out fold and ROC-AUC decrease as the importance measure. The table below averages importance equally across the five cutoffs; top-10 cutoff share summarizes ranking consistency. Positive values indicate ROC-AUC loss when a feature is shuffled; near-zero or negative values indicate little incremental contribution in this setup.
+
+{markdown_table(perm_top)}
+
+![Binary permutation importance across models](figures/{figures['binary_permutation'].name})
+
+The across-cutoff rankings are available in `binary_permutation_importance_ranked.csv`; per-cutoff summaries and fold-level permutation records are retained in `data/processed/binary_importance/permutation_importances_summary.csv` and `data/processed/binary_importance/permutation_importances.csv`. Native importance summaries are also available for binary RF and XGBoost, but those model-specific scores are not used for cross-model comparison. The multiclass ranking below uses the `all_features` group and averages RF impurity importance across five cutoffs.
 
 {markdown_table(imp_display)}
 
@@ -298,7 +417,7 @@ See the [detailed multiclass feature-importance analysis](../multiclass_results_
 - These are repeated cross-validation results on one processed dataset, not external-cohort or deployment estimates.
 - Trial standard deviations describe variability across repeated CV trial means. They are not confidence intervals, and repeated splits reuse observations.
 - Binary and multiclass metric values should not be compared as if they measured identical tasks; binary F1 is for the at-risk class, while multiclass F1 is macro-averaged.
-- Feature importance is available here only for multiclass Random Forest. Correlated features and the fitted model affect impurity rankings.
+- Permutation importance can be diluted among correlated predictors and describes model reliance, not causation. The native tree importances use different scales from permutation scores and are not cross-model comparable.
 
 ## Reproduce
 
@@ -308,7 +427,7 @@ From the repository root, regenerate both this report and the detailed multiclas
 python -m src.analysis.analyze_experiment_results
 ```
 
-The binary source CSVs are committed alongside this report so the calculations do not depend on a remote branch being available. The multiclass source files are `data/processed/multiclass_all_ablation_summary.csv`, `data/processed/multiclass_rf_feature_importances.csv`, and `data/archives/multiclass_results_complete.tar.gz`.
+The binary summary and trial CSVs are committed alongside this report. Importance source files are in `data/processed/binary_importance/`; the multiclass source files are `data/processed/multiclass_all_ablation_summary.csv`, `data/processed/multiclass_rf_feature_importances.csv`, and `data/archives/multiclass_results_complete.tar.gz`.
 """
     report_path = OUTPUT_DIR / "report.md"
     report_path.write_text(content, encoding="utf-8")

@@ -2,7 +2,7 @@
 
 ## Scope and source data
 
-This report combines the completed binary experiments with the complete multiclass ablation results. Binary summary and trial records are copied from `origin/feature/binary-experiments` at `af2c4b292eb6c737dba1962da21118d744d20a1c`. Multiclass summaries and Random Forest feature importances come from the current `main` result files, with the regenerated archive fix `d09c099`. The binary inputs included here are `source/binary_experiments/summary.csv` and `source/binary_experiments/all_trials.csv`.
+This report combines the completed binary experiments with the complete multiclass ablation results. Binary summary and trial records are copied from `origin/feature/binary-experiments` at `af2c4b292eb6c737dba1962da21118d744d20a1c`. Fold metrics and permutation-importance files were added by teammate commit `0f18b187d7061fe4ea2eecde2ec9ce49a079941d`. Multiclass summaries and Random Forest feature importances come from the current `main` result files, with the regenerated archive fix `d09c099`.
 
 Binary results cover 5 models × 5 cutoffs, with 25 repeated stratified 10-fold trials per context. Binary precision, recall, and F1 are for the at-risk class (`at_risk=1`, fail or withdraw); ROC-AUC uses at-risk scores. Each reported trial is a mean over its 10 validation folds. Multiclass results cover 5 cutoffs × 7 feature groups × 5 models, with 25 trials × 10 folds per context; precision, recall, and F1 are macro-averaged, and ROC-AUC is macro one-vs-rest. The two tasks are reported separately because their target classes and F1 averaging differ.
 
@@ -76,7 +76,7 @@ Top at-risk-class F1 model by cutoff:
 
 ![Binary F1 heatmap by model and cutoff](figures/binary_f1_model_cutoff_heatmap.png)
 
-The binary trial file contains 625 rows, with 25 trial means for each of 25 model/cutoff contexts. Its aggregate means and population standard deviations match `summary.csv` within 1e-10.
+The binary trial file contains 625 rows, with 25 trial means for each of 25 model/cutoff contexts. Its aggregate means and population standard deviations match `summary.csv` within 1e-10. The new fold file contains 6,250 records; averaging its ten folds within each trial reproduces `all_trials.csv` with maximum metric difference 2.22e-16.
 
 ## Multiclass performance
 
@@ -92,7 +92,39 @@ Across the 35 cutoff/feature-group contexts, **XGBoost** has the highest mean ma
 
 ## Feature importance
 
-The available importance artifact is for **multiclass Random Forest**, not the binary runs. The binary runner records metrics and trial CSVs but does not save feature importance; this report does not infer binary importance from multiclass results. The multiclass ranking below uses the `all_features` group, averages RF impurity importance across five cutoffs, and reports top-10 cutoff frequency as a simple stability measure.
+The binary teammate update provides fold-level permutation importance for all five models: 36 features × 5 cutoffs × 250 folds per model/cutoff, using three permutations on each held-out fold and ROC-AUC decrease as the importance measure. The table below averages importance equally across the five cutoffs; top-10 cutoff share summarizes ranking consistency. Positive values indicate ROC-AUC loss when a feature is shuffled; near-zero or negative values indicate little incremental contribution in this setup.
+
+| Model | Feature | Mean ROC-AUC drop | Across-cutoff SD | Top-10 cutoff share |
+| --- | --- | --- | --- | --- |
+| Logistic Regression | assessment_count | 0.2518 | 0.0661 | 100% |
+| Logistic Regression | latest_score | 0.2234 | 0.1415 | 80% |
+| Logistic Regression | score_change | 0.1883 | 0.1174 | 80% |
+| Logistic Regression | first_score | 0.1654 | 0.1296 | 80% |
+| Logistic Regression | weighted_mean_score | 0.0407 | 0.0141 | 100% |
+| Gaussian Naive Bayes | assessment_count | 0.0339 | 0.0102 | 100% |
+| Gaussian Naive Bayes | vle_clicks_ouwiki | 0.0175 | 0.0106 | 60% |
+| Gaussian Naive Bayes | vle_clicks_questionnaire | 0.0169 | 0.0049 | 100% |
+| Gaussian Naive Bayes | vle_clicks_oucontent | 0.0163 | 0.0027 | 100% |
+| Gaussian Naive Bayes | active_vle_days | 0.0150 | 0.0017 | 100% |
+| Random Forest | assessment_count | 0.1224 | 0.0722 | 100% |
+| Random Forest | active_vle_days | 0.0166 | 0.0036 | 100% |
+| Random Forest | weighted_mean_score | 0.0083 | 0.0018 | 100% |
+| Random Forest | mean_score | 0.0049 | 0.0014 | 100% |
+| Random Forest | vle_clicks_url | 0.0046 | 0.0058 | 40% |
+| Linear SVM | latest_score | 0.2470 | 0.2110 | 80% |
+| Linear SVM | score_change | 0.2154 | 0.1723 | 80% |
+| Linear SVM | assessment_count | 0.2089 | 0.0685 | 100% |
+| Linear SVM | first_score | 0.1957 | 0.1724 | 80% |
+| Linear SVM | min_score | 0.0434 | 0.0732 | 60% |
+| XGBoost | assessment_count | 0.2313 | 0.1015 | 100% |
+| XGBoost | active_vle_days | 0.0588 | 0.0364 | 100% |
+| XGBoost | weighted_mean_score | 0.0171 | 0.0044 | 100% |
+| XGBoost | vle_clicks_page | 0.0083 | 0.0068 | 100% |
+| XGBoost | vle_clicks_oucontent | 0.0054 | 0.0019 | 80% |
+
+![Binary permutation importance across models](figures/binary_permutation_importance_by_model.png)
+
+The across-cutoff rankings are available in `binary_permutation_importance_ranked.csv`; per-cutoff summaries and fold-level permutation records are retained in `data/processed/binary_importance/permutation_importances_summary.csv` and `data/processed/binary_importance/permutation_importances.csv`. Native importance summaries are also available for binary RF and XGBoost, but those model-specific scores are not used for cross-model comparison. The multiclass ranking below uses the `all_features` group and averages RF impurity importance across five cutoffs.
 
 | Feature | Mean importance (%) | Across-cutoff SD (pp) | Top-10 cutoffs |
 | --- | --- | --- | --- |
@@ -139,7 +171,7 @@ See the [detailed multiclass feature-importance analysis](../multiclass_results_
 - These are repeated cross-validation results on one processed dataset, not external-cohort or deployment estimates.
 - Trial standard deviations describe variability across repeated CV trial means. They are not confidence intervals, and repeated splits reuse observations.
 - Binary and multiclass metric values should not be compared as if they measured identical tasks; binary F1 is for the at-risk class, while multiclass F1 is macro-averaged.
-- Feature importance is available here only for multiclass Random Forest. Correlated features and the fitted model affect impurity rankings.
+- Permutation importance can be diluted among correlated predictors and describes model reliance, not causation. The native tree importances use different scales from permutation scores and are not cross-model comparable.
 
 ## Reproduce
 
@@ -149,4 +181,4 @@ From the repository root, regenerate both this report and the detailed multiclas
 python -m src.analysis.analyze_experiment_results
 ```
 
-The binary source CSVs are committed alongside this report so the calculations do not depend on a remote branch being available. The multiclass source files are `data/processed/multiclass_all_ablation_summary.csv`, `data/processed/multiclass_rf_feature_importances.csv`, and `data/archives/multiclass_results_complete.tar.gz`.
+The binary summary and trial CSVs are committed alongside this report. Importance source files are in `data/processed/binary_importance/`; the multiclass source files are `data/processed/multiclass_all_ablation_summary.csv`, `data/processed/multiclass_rf_feature_importances.csv`, and `data/archives/multiclass_results_complete.tar.gz`.
