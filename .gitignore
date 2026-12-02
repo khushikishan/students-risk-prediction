@@ -4,6 +4,7 @@ venv/
 env/
 .venv311/
 .pytest_cache/
+reports/presentation_demo/
 .vscode/
 
 # python
