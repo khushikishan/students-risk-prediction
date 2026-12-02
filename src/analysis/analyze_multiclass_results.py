@@ -93,16 +93,42 @@ def load_archive(archive_path: Path) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
 
 
 def audit_archive(progress: pd.DataFrame, folds: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Compare each progress record with its archived trial/fold JSON files."""
-    fold_counts = Counter(
-        (str(r.task), int(r.cutoff), str(r.feature_group), str(r.model))
-        for r in folds.itertuples(index=False)
-    )
+    """Check archived fold files against every expected trial/fold pair."""
+    required_progress = set(KEYS + ["n_trials", "n_splits", "folds_expected"])
+    missing_progress = sorted(required_progress - set(progress.columns))
+    if missing_progress:
+        raise ValueError(f"Archive progress is missing columns: {missing_progress}")
+    if progress.duplicated(KEYS).any():
+        raise ValueError("Archive progress contains duplicate configuration rows")
+
+    required_folds = set(KEYS + ["trial", "fold"])
+    missing_fold_columns = sorted(required_folds - set(folds.columns))
+    if not folds.empty and missing_fold_columns:
+        raise ValueError(f"Archived folds are missing columns: {missing_fold_columns}")
+
+    fold_pairs: dict[tuple[str, int, str, str], Counter] = {}
+    for row in folds.itertuples(index=False):
+        key = (str(row.task), int(row.cutoff), str(row.feature_group), str(row.model))
+        pair = (int(row.trial), int(row.fold))
+        fold_pairs.setdefault(key, Counter())[pair] += 1
+
     expected_rows = []
     for row in progress.itertuples(index=False):
         key = (str(row.task), int(row.cutoff), str(row.feature_group), str(row.model))
+        expected_trials, expected_splits = int(row.n_trials), int(row.n_splits)
+        expected_pairs = {
+            (trial, fold)
+            for trial in range(1, expected_trials + 1)
+            for fold in range(1, expected_splits + 1)
+        }
+        pair_counts = fold_pairs.get(key, Counter())
+        actual_pairs = set(pair_counts)
+        duplicate_pairs = sum(count > 1 for count in pair_counts.values())
+        missing_pairs = expected_pairs - actual_pairs
+        unexpected_pairs = actual_pairs - expected_pairs
         expected = int(row.folds_expected)
-        actual = fold_counts.get(key, 0)
+        actual = sum(pair_counts.values())
+        pair_complete = not duplicate_pairs and not missing_pairs and not unexpected_pairs
         expected_rows.append({
             "task": key[0],
             "cutoff": key[1],
@@ -110,31 +136,46 @@ def audit_archive(progress: pd.DataFrame, folds: pd.DataFrame) -> tuple[pd.DataF
             "model": key[3],
             "folds_expected": expected,
             "fold_files": actual,
+            "duplicate_trial_folds": duplicate_pairs,
+            "missing_trial_folds": len(missing_pairs),
+            "unexpected_trial_folds": len(unexpected_pairs),
             "progress_complete": str(row.complete).lower() == "true",
-            "archive_complete": actual == expected,
+            "archive_complete": actual == expected and pair_complete,
         })
     audit_frame = pd.DataFrame(expected_rows)
     return audit_frame, audit_frame.loc[~audit_frame["archive_complete"]].copy()
 
 
 def validate_fold_metrics(summary: pd.DataFrame, folds: pd.DataFrame) -> tuple[pd.DataFrame, float]:
-    """Recompute summary means/stds from archived fold metrics where present."""
-    if folds.empty:
-        return pd.DataFrame(), float("nan")
+    """Recompute metrics, requiring fold records for every summary configuration."""
     required = set(KEYS + ["trial"] + METRICS)
-    if not required.issubset(folds.columns):
-        return pd.DataFrame(), float("nan")
+    if not folds.empty and not required.issubset(folds.columns):
+        missing = sorted(required - set(folds.columns))
+        raise ValueError(f"Archived folds are missing columns: {missing}")
+    if summary.duplicated(KEYS).any():
+        raise ValueError("Summary contains duplicate configuration keys")
 
-    trial_means = folds.groupby(KEYS + ["trial"], as_index=False)[METRICS].mean()
-    records = []
-    for key, group in trial_means.groupby(KEYS):
-        record = dict(zip(KEYS, key))
-        for metric in METRICS:
-            record[f"{metric}_mean"] = group[metric].mean()
-            record[f"{metric}_std"] = group[metric].std(ddof=1)
-        records.append(record)
-    recomputed = pd.DataFrame(records)
     compare_cols = [f"{metric}_{kind}" for metric in METRICS for kind in ("mean", "std")]
+    records = []
+    if not folds.empty:
+        trial_means = folds.groupby(KEYS + ["trial"], as_index=False)[METRICS].mean()
+        for key, group in trial_means.groupby(KEYS):
+            record = dict(zip(KEYS, key))
+            for metric in METRICS:
+                record[f"{metric}_mean"] = group[metric].mean()
+                record[f"{metric}_std"] = group[metric].std(ddof=1)
+            records.append(record)
+    recomputed = pd.DataFrame(records, columns=KEYS + compare_cols)
+    expected_keys = set(summary[KEYS].itertuples(index=False, name=None))
+    observed_keys = set(recomputed[KEYS].itertuples(index=False, name=None))
+    missing_keys = sorted(expected_keys - observed_keys)
+    unexpected_keys = sorted(observed_keys - expected_keys)
+    if missing_keys or unexpected_keys:
+        raise ValueError(
+            "Fold metric configurations do not match the processed summary; "
+            f"missing from folds={missing_keys[:5]}, unexpected in folds={unexpected_keys[:5]}"
+        )
+
     merged = summary[KEYS + compare_cols].merge(
         recomputed[KEYS + compare_cols],
         on=KEYS,
@@ -390,7 +431,9 @@ def build_report(
     delta_all = all_features_mean - best_single_mean
     missing_lines = "\n".join(
         f"- cutoff {r.cutoff}%, `{r.feature_group}`, `{r.model}`: "
-        f"{r.fold_files}/{r.folds_expected} fold files (progress marks complete={r.progress_complete})"
+        f"{r.fold_files}/{r.folds_expected} fold files, {r.missing_trial_folds} missing trial/fold pairs, "
+        f"{r.duplicate_trial_folds} duplicate pairs, {r.unexpected_trial_folds} unexpected pairs "
+        f"(progress marks complete={r.progress_complete})"
         for r in missing_folds.itertuples(index=False)
     ) or "- All expected fold records are present."
     archive_detail = (
