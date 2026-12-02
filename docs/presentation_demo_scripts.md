@@ -36,9 +36,30 @@ The XGBoost and other model lines appear one at a time. The two endpoint scores 
 
 The seven feature-group lines appear one at a time. The early-cutoff assessment and interaction scores fade in after the comparison.
 
+## Simpler alternative: one held-out student prediction
+
+If a concrete example is easier to present, use this demo instead of the multiclass feature-group comparison:
+
+```powershell
+python -m src.analysis.student_risk_demo
+```
+
+It reproducibly samples one held-out enrollment from the 20% cutoff, trains a lightweight Logistic Regression model on up to 5,000 training rows from different student IDs, and opens a browser presentation. Imputation, scaling, and SMOTE use training rows only. No student ID is displayed. The model score and flag appear first; the held-out final outcome is revealed afterward. Model fitting takes a short moment before the browser opens.
+
+**Target length:** about 30–40 seconds
+
+**Input:** `data/processed/combined_features.csv`
+
+### Narration
+
+> Here is one anonymized enrollment at 20% course completion. The model has not seen this student ID during training; it uses only course information available so far. In this example, it flags the student as at risk with a 59% score. We then reveal the held-out final outcome: not at risk. That false positive shows why a risk flag should prompt human review, not be treated as a verdict.
+
+The presentation opens automatically and reveals the feature snapshot, risk score, prediction, and final outcome in stages. To create the page without opening a browser, run `python -m src.analysis.student_risk_demo --no-open`.
+
 ## Presenter notes
 
 - The binary and multiclass F1 scores describe different tasks; do not compare their values directly.
-- The feature-group chart averages model results and is useful for the overall pattern. Individual model and cutoff combinations can differ.
+- The multiclass feature-group chart averages model results and is useful for the overall pattern. Individual model and cutoff combinations can differ.
+- Use the held-out student demo when you want a direct prediction example; its model fits briefly before opening the page.
 - To build the presentation without opening a browser, run `python -m src.analysis.presentation_demo --no-open`.
 - To choose another output location, pass `--output path/to/demo.html`.
