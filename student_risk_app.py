@@ -67,7 +67,6 @@ def make_app_model(model_key: str):
 @st.cache_data
 def load_data() -> pd.DataFrame:
     frame = pd.read_csv(DATA)
-    frame = frame.loc[frame["has_history"].astype(str).str.lower().isin(["true", "1"])]
     return frame
 
 

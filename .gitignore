@@ -5,6 +5,7 @@ env/
 .venv311/
 .pytest_cache/
 .vscode/
+*.log
 
 # python
 __pycache__/
