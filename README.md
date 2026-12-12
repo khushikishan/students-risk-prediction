@@ -1,5 +1,95 @@
 # Student Risk Prediction
 
+## Student Risk Analysis Workbench
+
+The project includes an interactive browser app for adding multiple student cases,
+uploading a case CSV, and comparing the project's Random Forest, XGBoost, Logistic
+Regression, Support Vector Machine, and Naive Bayes classifiers. The app presents a
+risk estimate, evidence snapshot, model comparison metrics, and a short note on each
+model's strengths and limitations. These are the project's machine learning models,
+not generative AI models.
+
+### Lightweight setup
+
+In PowerShell, create and activate a small virtual environment, then install only the app dependencies:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install streamlit scikit-learn
+streamlit run student_risk_app.py
+```
+
+XGBoost is optional. Install it only if you want to compare that model:
+
+```powershell
+python -m pip install xgboost
+```
+
+If the environment already exists, activate it and run the `pip install` line there.
+The app reads the existing `data/processed/combined_features.csv`; it does not
+download the original OULAD source files or run the full cross-validation experiments.
+
+### Using the workbench
+
+1. Open **Analysis setup** to choose the course point and models.
+2. Open **Enter a case** to enter a profile or upload a CSV. The CSV needs a unique,
+   non-empty `id_student` column and at least one numeric model feature. The app checks
+   feature names, numeric values, and supported ranges, and reports validation errors.
+3. Click **Run analysis** to score the loaded cases. The case form closes before model
+   fitting starts.
+
+The page has download buttons for `sample_student_cases.csv` (three demo cases) and
+`sample_invalid_cases.csv` (a file that should be rejected). Fields omitted from a
+valid upload are filled using training-set medians. Each result shows the average of
+the selected model estimates, followed by a model-agreement verdict; a wide spread is
+shown as **Mixed model signals**. Results are exploratory decision support for human
+review.
+
+### Lightweight app training configuration
+
+The workbench performs binary classification and retains records whether or not they
+have sufficient assessment history. The `has_history` flag is excluded from the model
+features, but it is not used to filter students out. The app trains only for the
+selected course cutoff and models, uses a stratified 80/20 train/test split, and
+stratified-samples to approximately 18,000 records when the dataset is larger. Missing
+feature values are median-imputed; Logistic Regression and SVM also use feature
+scaling. The app does not run the final research protocol of 25 trials of stratified
+10-fold cross-validation, and its estimates must not be presented as those final
+experiment results.
+
+### Setup on macOS and Linux
+
+From the project root, create a virtual environment and install the small set of
+packages needed by the app:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install streamlit scikit-learn
+streamlit run student_risk_app.py
+```
+
+On Windows PowerShell, use `py -m venv .venv`, activate with
+`.\.venv\Scripts\Activate.ps1`, and run the same `pip install` and `streamlit run`
+commands. XGBoost is optional for the app; install it with `python -m pip install
+xgboost` only when selecting that model. The terminal demo uses the broader project
+dependencies; install them with `python -m pip install -r requirements.txt`.
+
+### Terminal demo
+
+With the full project dependencies installed and the processed dataset present, run
+the single-student terminal prediction demo from the repository root:
+
+```bash
+python demo_student_prediction.py
+```
+
+It selects a model and course cutoff using its fixed random seed, trains on one
+stratified fold, and prints a held-out student's actual and predicted outcome. This is
+a demonstration workflow, not the full 25 × 10-fold experiment.
+
 This project uses the Open University Learning Analytics Dataset (OULAD) to predict students who may be at risk of failing or withdrawing from a course. It uses student information, assessment performance, and learning activity to build classification models.
 
 The project also looks at changes in student performance throughout a course, how early at-risk students can be identified, and which sources of student data are most useful for prediction.
@@ -35,6 +125,10 @@ The experiment summaries needed for the analysis are already included in `data/p
 The project uses the OULAD dataset, which contains student demographics, course registrations, assessment results, and virtual learning environment (VLE) interactions.
 
 The raw CSV files should be placed in `data/raw/`. These files are not included in the repository.
+
+Download the [Open University Learning Analytics Dataset (OULAD)](https://research.stem.open.ac.uk/ouanalyse/dataset/)
+from the Open University. The app expects the already processed file
+`data/processed/combined_features.csv` and does not fetch or preprocess the raw data.
 
 ## Data Preparation
 
@@ -325,6 +419,7 @@ Additional tests were added throughout the project as the preprocessing, model t
 | `test_fast_ablation_pipeline.py` | Resumable ablation pipeline |
 | `test_group_isolation.py` | Student enrollment isolation during cross-validation |
 | `test_shard_resume.py` | Checkpointing and experiment recovery |
+| `test_multiclass_result_validation.py` | Completeness and validity of multiclass experiment results |
 | `test_temporal_analysis.py` | Temporal performance and improvement calculations |
 | `test_feature_comparison.py` | Feature group comparisons and contribution calculations |
 
@@ -344,6 +439,47 @@ To run the full project test suite:
 python -m pytest -q
 ```
 
+### Manual workbench checks
+
+The current app was exercised with both sample files and the project dataset using
+Streamlit's app test harness. Browser rendering and the prediction result layout were
+also checked manually:
+
+| Workflow | Result |
+|---|---|
+| Upload `sample_student_cases.csv` | Accepted and loaded all 3 cases. |
+| Run analysis for Demo-Steady | Completed with Random Forest and Logistic Regression; displayed a 22% average estimate, a 14%-30% model range, and the "Models are relatively consistent" verdict. |
+| Upload `sample_invalid_cases.csv` | Rejected: missing required `id_student`, invalid text in `mean_score`, and unrecognized columns are reported. |
+| Run predictions for all uploaded cases | Produced results for all three cases without analysis errors. |
+| Enter a case in the form, then run analysis | The form collapses when analysis starts; estimates and evidence are displayed by case. |
+
+These are functional checks of the sample workflow, not a substitute for running the
+automated project test suite above. The invalid example is intentionally malformed.
+
+## Final Project Status
+
+The research workflows, result summaries, and temporal and feature-group analyses are
+complete. The browser workbench and terminal demo provide lightweight ways to explore
+binary risk predictions. Final reported research metrics come from the documented
+25-trial, 10-fold cross-validation experiments; the workbench uses its separate,
+lighter training configuration. The raw OULAD source files are not distributed in
+this repository.
+
+## Known Issues and Limitations
+
+- The workbench requires `data/processed/combined_features.csv` to be present locally;
+  it does not recreate the dataset from raw files.
+- XGBoost is optional and unavailable until installed separately in the lightweight
+  environment.
+- App estimates and the terminal demo are exploratory model outputs. They are not
+  calibrated guarantees, diagnoses, or automated decisions about students.
+- The uploaded CSV must include a unique, non-empty `id_student` column and numeric
+  recognized model features. Values outside supported input ranges or unexpected
+  columns are rejected.
+- Students without sufficient assessment history are included in binary app training;
+  multiclass labels with insufficient history remain excluded from multiclass model
+  training as documented above.
+
 ## Documentation
 
 Further details about the implementation, methodology and results can be found in the following files:
@@ -355,49 +491,31 @@ Further details about the implementation, methodology and results can be found i
 
 ## Project Structure
 
+```text
 students-risk-prediction/
 ├── data/
-│   ├── raw/                                      # Original OULAD CSVs (not committed)
-│   ├── archives/                                 # Archived experiment results
-│   │   └── multiclass_results_complete.tar.gz
-│   ├── runs/                                     # Experiment checkpoints and fold results
-│   └── processed/                                # Processed datasets and experiment results
-│       ├── binary_experiments/                   # Binary experiment summaries and trial results
-│       ├── analysis/                             # Temporal and feature comparison results
-│       ├── combined_features.csv
+│   ├── raw/                                  # Original OULAD CSVs (not committed)
+│   ├── archives/                             # Archived experiment results
+│   ├── runs/                                 # Checkpoints and fold results
+│   └── processed/
+│       ├── combined_features.csv             # Dataset used by app and experiments
+│       ├── binary_experiments/               # Binary experiment summaries
+│       ├── analysis/                         # Temporal and feature comparisons
 │       ├── multiclass_all_ablation_summary.csv
 │       ├── multiclass_fast_ablation_summary.csv
 │       └── multiclass_rf_feature_importances.csv
-├── docs/
-│   ├── SVM_OPTIMIZATION_AND_PIPELINE_DESIGN.md
-│   ├── feature_engineering_methodology_and_tradeoffs.md
-│   ├── feature_group_and_validation_methodology.md
-│   └── temporal_and_feature_analysis.md
+├── docs/                                     # Methodology and results
 ├── src/
-│   ├── data_prep/                                # Target and feature generation
-│   ├── analysis/                                 # Experiment analysis and plotting
-│   │   ├── plot_cutoff_curves.py
-│   │   ├── temporal_analysis.py
-│   │   └── feature_comparison.py
-│   ├── runners/                                  # Binary and multiclass runners
-│   └── models/
-│       ├── binary_experiments.py                 # Binary classification experiments
-│       ├── fast_ablation_pipeline.py              # Cross-validation, checkpointing, and resume
-│       ├── rf_xgboost_train.py                    # Shared model and feature-group helpers
-│       └── runners/                               # Binary and multiclass entry points
-├── run_fast_resume.py                             # Entry point for resumable experiments
-├── requirements.txt                              # Project dependencies
-├── README.md
-└── tests/                                         # Data, model, and enrollment-isolation tests
-    ├── test_data.py
-    ├── test_engagement_interaction_features.py
-    ├── test_ablation_subsets.py
-    ├── test_assignment_outputs.py
-    ├── test_classical_models.py
-    ├── test_rf_xgboost_train.py
-    ├── test_binary_experiments.py
-    ├── test_fast_ablation_pipeline.py
-    ├── test_group_isolation.py
-    ├── test_shard_resume.py
-    ├── test_temporal_analysis.py
-    └── test_feature_comparison.py
+│   ├── data_prep/                            # Data preparation pipeline
+│   ├── analysis/                             # Temporal and feature analyses
+│   └── models/                               # Training and experiment pipelines
+├── tests/                                    # Unit and pipeline tests
+├── student_risk_app.py                       # Streamlit case review workbench
+├── sample_student_cases.csv                  # Three valid example cases
+├── sample_invalid_cases.csv                  # Intentionally invalid upload example
+├── demo_student_prediction.py                # Single-case terminal demo
+├── run_fast_resume.py                        # Resumable experiment runner
+├── requirements.txt                          # Full research dependencies
+├── .gitignore                                # Ignores environments, raw data, logs
+└── README.md
+```
