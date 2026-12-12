@@ -1,0 +1,4 @@
+id_student,mean_score,latest_score,score_change,assessment_count,late_submissions,total_vle_clicks,active_vle_days,interaction_click_share
+Demo-Steady,82.4,84,3.2,4,0,2100,54,0.16
+Demo-Declining,61.5,48,-24,3,2,680,18,0.08
+Demo-Engaged,73,76,8,5,0,4200,68,0.24

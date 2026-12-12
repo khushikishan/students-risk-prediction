@@ -1,5 +1,52 @@
 # Student Risk Prediction
 
+## Student Risk Analysis Workbench
+
+The project includes an interactive browser app for adding multiple student cases,
+uploading a case CSV, and comparing the project's Random Forest, XGBoost, Logistic
+Regression, Support Vector Machine, and Naive Bayes classifiers. The app presents a
+risk estimate, evidence snapshot, model comparison metrics, and a short note on each
+model's strengths and limitations. These are the project's machine learning models,
+not generative AI models.
+
+### Lightweight setup
+
+You do not need the full research environment to run the app. In PowerShell, create
+and activate a small virtual environment, then install only the app dependencies:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install streamlit scikit-learn
+streamlit run student_risk_app.py
+```
+
+XGBoost is optional. Install it only if you want to compare that model:
+
+```powershell
+python -m pip install xgboost
+```
+
+If the environment already exists, activate it and run the `pip install` line there.
+The app reads the existing `data/processed/combined_features.csv`; it does not
+download the original OULAD source files or run the full cross-validation experiments.
+
+### Using the workbench
+
+1. Open **Analysis setup** to choose the course point and models.
+2. Open **Enter a case** to enter a profile or upload a CSV. The CSV needs a unique,
+   non-empty `id_student` column and at least one numeric model feature. The app checks
+   feature names, numeric values, and supported ranges, and reports validation errors.
+3. Click **Run analysis** to score the loaded cases. The case form closes before model
+   fitting starts.
+
+The page has download buttons for `sample_student_cases.csv` (three demo cases) and
+`sample_invalid_cases.csv` (a file that should be rejected). Fields omitted from a
+valid upload are filled using training-set medians. Each result shows the average of
+the selected model estimates, followed by a model-agreement verdict; a wide spread is
+shown as **Mixed model signals**. Results are exploratory decision support for human
+review.
+
 This project uses the Open University Learning Analytics Dataset (OULAD) to predict students who may be at risk of failing or withdrawing from a course. It uses student information, assessment performance, and learning activity to build classification models.
 
 The project also looks at changes in student performance throughout a course, how early at-risk students can be identified, and which sources of student data are most useful for prediction.
